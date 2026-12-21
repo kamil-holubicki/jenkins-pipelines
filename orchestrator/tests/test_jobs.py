@@ -252,7 +252,7 @@ class Jobs(unittest.TestCase):
         for path in (self.result, self.jobs / "scanner-proof.json", self.jobs / "cve-report.json"):
             self.assertFalse(path.exists())
 
-    def test_jjb_renders_pinned_jobs(self):
+    def test_jjb_renders_jobs_with_selectable_scripts_source(self):
         for name in ("orchestrator-cve-check", "orchestrator"):
             xml = subprocess.check_output(
                 ["jenkins-jobs", "--ignore-cache", "test", f"orchestrator/jenkins/{name}.yml"],
@@ -260,8 +260,10 @@ class Jobs(unittest.TestCase):
                 text=True,
             )
             root = ET.fromstring(xml)
-            self.assertEqual(root.findtext(".//scm//url"), SCRIPTS)
-            self.assertEqual(root.findtext(".//scm/branches/*/name"), "orchestrator")
+            # The pipeline source follows the build parameters, which default to the central scripts.
+            self.assertEqual(root.findtext(".//scm//url"), "${JENKINS_SCRIPTS_REPO}")
+            self.assertEqual(root.findtext(".//scm/branches/*/name"), "${JENKINS_SCRIPTS_BRANCH}")
+            self.assertEqual(root.findtext(".//lightweight"), "false")
             params = {e.findtext("name"): e.findtext("defaultValue") for e in root.findall(".//parameterDefinitions/*")}
             self.assertEqual(params["EXPECTED_SHA"], "")
             self.assertEqual(params["JENKINS_SCRIPTS_REPO"], SCRIPTS)
