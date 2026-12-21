@@ -42,9 +42,9 @@
     pipeline-scm:
       scm:
         - git:
-            url: "${JENKINS_SCRIPTS_REPO}"
+            url: "${{JENKINS_SCRIPTS_REPO}}"
             branches:
-            - "${JENKINS_SCRIPTS_BRANCH}"
+            - "${{JENKINS_SCRIPTS_BRANCH}}"
             wipe-workspace: false
       lightweight-checkout: false
       script-path: orchestrator/jenkins/orchestrator-pipeline.groovy
