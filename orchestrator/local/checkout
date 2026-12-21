@@ -20,6 +20,11 @@ ORCHESTRATOR_ROOT_DIR="${ROOT_DIR}/orchestrator"
 
 sudo rm -rf ${ORCHESTRATOR_ROOT_DIR}
 
+# Private repositories need the token (provided by the Jenkins job) in the URL
+if [[ "${GIT_REPO}" =~ private ]]; then
+    GIT_REPO=$(echo ${GIT_REPO} | sed -e "s|github|${JNKPercona_token}@github|")
+fi
+
 git clone "${GIT_REPO:-https://github.com/percona/orchestrator.git}" "${ORCHESTRATOR_ROOT_DIR}"
 
 pushd $ORCHESTRATOR_ROOT_DIR
