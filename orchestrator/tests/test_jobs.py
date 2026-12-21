@@ -1,5 +1,6 @@
 """Run with uv run --no-project orchestrator/tests/test_jobs.py from the repository root."""
 
+import base64
 import hashlib
 import importlib.util
 import io
@@ -20,6 +21,7 @@ SCRIPTS = "https://github.com/Percona-Lab/jenkins-pipelines.git"
 STAGES = ("cve", "integration", "system")
 IID = "sha256:" + "d" * 64
 OTHER = "https://github.com/example/orchestrator"
+PRIVATE = "https://github.com/percona/orchestrator-private"
 PROVIDER_HASHES = {
     "script/test-cve": "4ff230ec7c08c97691662a3383bf59a591495b59c9939589b7aa0ba0075e93c6",
     "script/cve-report.go": "a77e56925b4b08ea9c9de00a9efff5223471e1f519c38cca94ae4356f0a2e479",
@@ -114,6 +116,7 @@ class Jobs(unittest.TestCase):
         for address in (
             REPO,
             OTHER,
+            PRIVATE,
             "https://github.com/percona/orchestrator",
             "https://github.com/nogueiraanderson/orchestrator",
         ):
@@ -294,6 +297,52 @@ class Jobs(unittest.TestCase):
         self.invoke("checkout", "system", BRANCH="v1")
         proof = json.loads((self.jobs / "checkout-proof/system.json").read_text())
         self.assertEqual((proof["expected_sha"], proof["sha"], proof["branch"]), ("", self.sha, "v1"))
+
+    def test_private_repository_token_reaches_only_the_clone(self):
+        # Record the credentials every git call receives, then run the real git.
+        calls = self.work / "git-calls"
+        real = shutil.which("git", path=self.env["PATH"])
+        wrapper = self.work / "git"
+        wrapper.write_text(
+            "#!/bin/bash\n"
+            f'printf "%s|%s|%s\\n" "$*" "${{GIT_CONFIG_KEY_0:-}}" "${{GIT_CONFIG_VALUE_0:-}}" >> "{calls}"\n'
+            f'exec "{real}" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        header = "Authorization: Basic " + base64.b64encode(b"x-access-token:s3cret").decode()
+
+        def recorded():
+            lines = [line.split("|") for line in calls.read_text().splitlines()]
+            calls.unlink()
+            return [(" clone " in f" {args} ", key, value) for args, key, value in lines]
+
+        output = self.invoke("checkout", "integration", GIT_REPO=PRIVATE, JNKPercona_token="s3cret")
+        seen = recorded()
+        self.assertEqual(
+            [call for call in seen if call[0]], [(True, "http.https://github.com/.extraheader", header)]
+        )
+        self.assertTrue(all(call == (False, "", "") for call in seen if not call[0]))
+        proof = (self.jobs / "checkout-proof/integration.json").read_text()
+        self.assertEqual(json.loads(proof)["repository"], PRIVATE)
+        product = self.jobs / "orchestrator/sources/orchestrator"
+        self.assertEqual(self.git(product, "config", "--local", "--get", "remote.origin.url"), PRIVATE)
+        for text in (output, proof, (product / ".git/config").read_text()):
+            self.assertNotIn("s3cret", text)
+            self.assertNotIn(header.split()[-1], text)
+        shutil.rmtree(self.jobs / "orchestrator/sources")
+        (self.jobs / "checkout-proof/integration.json").unlink()
+
+        # A public repository never receives the token.
+        self.invoke("checkout", "integration", JNKPercona_token="s3cret")
+        self.assertTrue(all(call[1:] == ("", "") for call in recorded()))
+        shutil.rmtree(self.jobs / "orchestrator/sources")
+        (self.jobs / "checkout-proof/integration.json").unlink()
+
+        # A private repository is refused before any clone when the token is missing.
+        output = self.invoke("checkout", "integration", GIT_REPO=PRIVATE, ok=False)
+        self.assertIn("needs the Jenkins GitHub token", output)
+        self.assertFalse(any(call[0] for call in recorded()))
+        self.assertFalse((self.jobs / "orchestrator/sources").exists())
 
     def test_wrong_expected_sha_for_every_checkout(self):
         for stage in STAGES:

@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Clone a branch or tag once and record the commit before running any product code."""
 
+import base64
 import json
 import os
 import re
@@ -14,8 +15,26 @@ PRODUCT = SOURCES / "orchestrator"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
-def git(directory, *args):
-    return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=directory, text=True).strip()
+def git(directory, *args, env=None):
+    return subprocess.check_output(
+        ["git", "-c", "core.hooksPath=/dev/null", *args], cwd=directory, text=True, env=env and {**os.environ, **env}
+    ).strip()
+
+
+def credentials(repository):
+    """Give git the Jenkins token for a private repository without writing it to the URL or the checkout."""
+    if "private" not in repository or not repository.startswith("https://github.com/"):
+        return None
+    token = os.getenv("JNKPercona_token")
+    if not token:
+        raise SystemExit("A private GIT_REPO needs the Jenkins GitHub token")
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    count = int(os.getenv("GIT_CONFIG_COUNT") or 0)
+    return {
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "http.https://github.com/.extraheader",
+        f"GIT_CONFIG_VALUE_{count}": f"Authorization: Basic {basic}",
+    }
 
 
 def checkout(stage):
@@ -30,13 +49,14 @@ def checkout(stage):
     branch = os.getenv("BRANCH") or "master"
     ref = re.sub(r"^refs/(?:heads|tags)/", "", branch)
     git(ROOT, "check-ref-format", "--branch", ref)
+    access = credentials(repository)
     # A prior checkout must never supply objects, scripts or files to this run.
     SOURCES.mkdir()
     if SHA.fullmatch(ref):
-        git(ROOT, "clone", "--no-checkout", "--", repository, str(PRODUCT))
+        git(ROOT, "clone", "--no-checkout", "--", repository, str(PRODUCT), env=access)
         git(PRODUCT, "checkout", "--detach", ref)
     else:
-        git(ROOT, "clone", "--branch", ref, "--", repository, str(PRODUCT))
+        git(ROOT, "clone", "--branch", ref, "--", repository, str(PRODUCT), env=access)
     actual = git(PRODUCT, "rev-parse", "--verify", "HEAD^{commit}")
     if not SHA.fullmatch(actual) or (expected and expected != actual):
         raise SystemExit(f"EXPECTED_SHA {expected} differs from checkout {actual}")

@@ -14,6 +14,7 @@ def replay(String name, Map options = [:]) {
     def scm = new Object()
     def count = 0
     def stopped = false
+    def token = false
     def passthrough = { Closure body -> body() }
     def ignore = { ignored = null -> }
     def steps = [
@@ -27,6 +28,12 @@ def replay(String name, Map options = [:]) {
         copyArtifactPermission: ignore, skipDefaultCheckout: ignore, skipStagesAfterUnstable: ignore, buildDiscarder: ignore, logRotator: ignore,
         stage: { stage, Closure body -> if (!stopped) { body() } },
         deleteDir: { calls << 'clean' },
+        string: { binding -> binding },
+        withCredentials: { bindings, Closure body ->
+            assert bindings == [[credentialsId: 'JNKPercona', variable: 'JNKPercona_token']]
+            token = true
+            try { body() } finally { token = false }
+        },
         checkout: { requested ->
             assert requested.is(scm)
             calls << 'scripts'
@@ -36,6 +43,8 @@ def replay(String name, Map options = [:]) {
         },
         sh: { command ->
             assert env.SCRIPTS_SHA == 'b' * 40
+            // Only the product checkout may see the GitHub token.
+            assert token == command.toString().startsWith('./orchestrator/local/checkout ')
             if (name == 'cve-check') {
                 assert env.CVE_INPUT_REPOSITORY == params.GIT_REPO
                 assert env.CVE_INPUT_BRANCH == params.BRANCH

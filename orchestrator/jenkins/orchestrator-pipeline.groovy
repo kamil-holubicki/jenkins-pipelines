@@ -15,7 +15,10 @@ void checkoutProduct(String kind) {
         error 'The scripts revision is missing or changed between checkouts'
     }
     env.SCRIPTS_SHA = scripts.GIT_COMMIT
-    sh "./orchestrator/local/checkout ${kind}"
+    // The token is used only to clone a private GIT_REPO; the tests run without it.
+    withCredentials([string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
+        sh "./orchestrator/local/checkout ${kind}"
+    }
     archiveArtifacts artifacts: "checkout-proof/${kind}.json", followSymlinks: false
 }
 
